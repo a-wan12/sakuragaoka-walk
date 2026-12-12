@@ -1,0 +1,1793 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,user-scalable=no"
+  /><title>桜ヶ丘 • Sakuragaoka</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      touch-action: none;
+      background: #9acfee;
+      color: #303549;
+      font: 14px system-ui;
+      user-select: none;
+    }
+    main {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 22px;
+    }
+    header,
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: start;
+      gap: 10px;
+    }
+    footer {
+      align-items: end;
+    }
+    section,
+    nav,
+    aside {
+      background: #fffaf2ef;
+      border: 1px solid white;
+      box-shadow: 0 4px 22px #25335525;
+      border-radius: 18px;
+      padding: 6px;
+      pointer-events: auto;
+    }
+    section {
+      display: flex;
+      align-items: center;
+      padding: 10px 18px;
+      gap: 12px;
+    }
+    b {
+      font: 900 23px serif;
+      letter-spacing: 4px;
+    }
+    small {
+      display: block;
+      letter-spacing: 2px;
+      font-size: 9px;
+    }
+    i {
+      color: #d76481;
+      font: 36px serif;
+    }
+    button {
+      font: 600 13px system-ui;
+      color: inherit;
+      border: none;
+      background: transparent;
+      padding: 9px 12px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    button:hover,
+    button.active {
+      background: #b74262;
+      color: white;
+    }
+    aside {
+      padding: 12px 16px;
+      font-size: 12px;
+      line-height: 2;
+    }
+    #status {
+      align-self: center;
+      background: #272435aa;
+      padding: 8px 16px;
+      border-radius: 25px;
+      color: white;
+      font-size: 12px;
+    }
+    #hud[hidden],
+    #touch {
+      display: none;
+    }
+    canvas {
+      display: block;
+    }
+    @media (max-width: 760px), (pointer: coarse) {
+      main {
+        padding: 8px;
+      }
+      header,
+      footer {
+        flex-wrap: wrap;
+      }
+      aside {
+        display: none;
+      }
+      button {
+        font-size: 12px;
+        padding: 7px;
+      }
+      section {
+        padding: 4px 10px;
+      }
+      b {
+        font-size: 18px;
+      }
+      #touch {
+        display: block;
+      }
+      nav {
+        border-radius: 12px;
+      }
+      #status {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <main id="hud">
+    <header>
+      <section>
+        <i>✿</i>
+        <div><b>桜ヶ丘</b><small>SAKURAGAOKA</small></div>
+      </section>
+      <nav>
+        <button id="time">☀ 下午</button><button id="quality">画质 · 中</button
+        ><button id="sound">♫ 开启声音</button>
+      </nav>
+    </header>
+    <footer>
+      <div>
+        <aside>
+          点击漫游 · Esc 释放鼠标 · WASD 移动 · Shift 跑<br />空格跳跃 / 上升 ·
+          F 飞行 · C 下降 · H 隐藏 · M 静音
+        </aside>
+        <nav id="places"></nav>
+      </div>
+      <div id="status">正在绘制花瓣…</div>
+      <nav id="touch">
+        <button id="jump">跳跃</button><button id="fly">飞行</button>
+      </nav>
+    </footer>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const T = THREE,
+      $ = (id) => document.getElementById(id),
+      pi = Math.PI,
+      tau = 2 * pi,
+      V = (...args) => new T.Vector3(...args),
+      Y = V(0, 1, 0),
+      { sin, cos, abs, min, max } = Math;
+    let seed = 715;
+    function rand() {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    }
+    const scene = new T.Scene(),
+      camera = new T.PerspectiveCamera(
+        68,
+        innerWidth / innerHeight,
+        0.045,
+        390,
+      ),
+      renderer = new T.WebGLRenderer({ antialias: true });
+    const canvas = renderer.domElement;
+    document.body.append(canvas);
+    scene.fog = new T.FogExp2(0xffeced, 0.009);
+    const hemi = new T.HemisphereLight(0xfffaff, 0xa199de, 0.82),
+      sun = new T.DirectionalLight(0xffedcd, 0.76);
+    sun.position.set(35, 55, 24);
+    scene.add(hemi, sun, sun.target);
+    Object.assign(sun.shadow.camera, {
+      left: -34,
+      right: 34,
+      top: 34,
+      bottom: -34,
+      near: 1,
+      far: 135,
+    });
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.035;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    const clock = { value: 0 },
+      skyColor = { value: new T.Color() },
+      horizon = { value: scene.fog.color };
+    const sky = new T.Mesh(
+      new T.SphereGeometry(310, 32, 18),
+      new T.ShaderMaterial({
+        side: T.BackSide,
+        depthWrite: false,
+        uniforms: { clock, skyColor, horizon },
+        vertexShader: `varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader: `
+varying vec3 ray;uniform float clock;uniform vec3 skyColor,horizon;
+float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.54);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+void main(){vec3 d=normalize(ray);vec2 p=d.xz/(max(d.y,0.)+.07)*2.+clock*.012;
+float n=noise(p)*.6+noise(p*2.7)*.25+noise(p*7.)*.1+noise(p*17.)*.05;
+vec3 c=mix(horizon,skyColor,smoothstep(-.05,.65,d.y));gl_FragColor=vec4(mix(c,horizon*1.18,smoothstep(.53,.61,n)*smoothstep(.01,.16,d.y)),1.);}`,
+      }),
+    );
+    scene.add(sky);
+    const ink = 0x343246,
+      wood = 0x895440,
+      cream = 0xfff2d7,
+      red = 0xd53922,
+      green = 0x377e75,
+      stone = 0xa6a2aa,
+      pink = 0xffbacb;
+    const phong = (opts) =>
+      new T.MeshPhongMaterial({ shininess: 2, specular: 0x080808, ...opts });
+    const solid = phong({ vertexColors: true }),
+      light = phong({ color: 0xffe8bf }),
+      glass = phong({
+        color: 0x87c0de,
+        transparent: true,
+        opacity: 0.27,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
+      windows = phong({ color: 0x668ba5 });
+    function group(parent = scene, x = 0, y = 0, z = 0, angle = 0) {
+      const g = new T.Group();
+      parent.add(g);
+      g.position.set(x, y, z);
+      g.rotation.y = angle;
+      return g;
+    }
+    const town = group(),
+      cube = new T.BoxGeometry(),
+      orb = new T.SphereGeometry(1, 10, 7),
+      tube = new T.CylinderGeometry(1, 1, 1, 9),
+      cone = new T.CylinderGeometry(0.05, 1, 1, 9),
+      plane = new T.PlaneGeometry();
+    function mesh(g, geo, c, x, y, z, w = 1, h = 1, d = 1) {
+      const m = new T.Mesh(geo, typeof c === "number" ? solid : c);
+      m.userData.tint = typeof c === "number" ? c : 0xffffff;
+      m.position.set(x, y, z);
+      m.scale.set(w, h, d);
+      g.add(m);
+      return m;
+    }
+    const box = (g, c, x, y, z, w, h, d) => mesh(g, cube, c, x, y, z, w, h, d),
+      ball = (g, c, x, y, z, w, h = w, d = w) =>
+        mesh(g, orb, c, x, y, z, w, h, d),
+      pole = (g, c, x, y, z, r, h) => mesh(g, tube, c, x, y, z, r, h, r);
+    function rod(g, c, a, b, r, geo = tube) {
+      let dir = b.clone().sub(a),
+        p = a.clone().lerp(b, 0.5);
+      let o = mesh(g, geo, c, p.x, p.y, p.z, r, dir.length(), r);
+      o.quaternion.setFromUnitVectors(Y, dir.normalize());
+      return o;
+    }
+    // Bake transforms and per-vertex colors in local coordinates, one indexed buffer per material.
+    function bake(root) {
+      root.updateWorldMatrix(true, true);
+      const inv = root.matrixWorld.clone().invert(),
+        sets = new Map();
+      root.traverse((m) => {
+        if (m.isMesh) {
+          if (!sets.has(m.material)) sets.set(m.material, []);
+          sets.get(m.material).push(m);
+        }
+      });
+      root.clear();
+      for (const [material, list] of sets) {
+        let count = 0,
+          length = 0;
+        for (const { geometry: g } of list) {
+          count += g.attributes.position.count;
+          length += g.index ? g.index.count : g.attributes.position.count;
+        }
+        const geo = new T.BufferGeometry(),
+          indices = new Uint32Array(length),
+          points = new Float32Array(3 * count),
+          normals = new Float32Array(3 * count),
+          uv = new Float32Array(2 * count),
+          colors = new Float32Array(3 * count),
+          v = V();
+        let start = 0,
+          k = 0;
+        for (const m of list) {
+          const matrix = new T.Matrix4().multiplyMatrices(inv, m.matrixWorld),
+            normal = new T.Matrix3().getNormalMatrix(matrix),
+            { position: p, normal: n, uv: u } = m.geometry.attributes,
+            index = m.geometry.index,
+            color = new T.Color(m.userData.tint);
+          for (let i = 0; i < p.count; i++) {
+            v.fromBufferAttribute(p, i)
+              .applyMatrix4(matrix)
+              .toArray(points, (start + i) * 3);
+            v.fromBufferAttribute(n, i)
+              .applyNormalMatrix(normal)
+              .toArray(normals, (start + i) * 3);
+            color.toArray(colors, (start + i) * 3);
+          }
+          if (u) uv.set(u.array, start * 2);
+          for (let i = 0; i < (index ? index.count : p.count); i++)
+            indices[k++] = start + (index ? index.getX(i) : i);
+          start += p.count;
+        }
+        for (const [name, array, size] of [
+          ["position", points, 3],
+          ["normal", normals, 3],
+          ["uv", uv, 2],
+          ["color", colors, 3],
+        ])
+          geo.setAttribute(name, new T.BufferAttribute(array, size));
+        geo.setIndex(new T.BufferAttribute(indices, 1));
+        const m = new T.Mesh(geo, material);
+        m.castShadow = !material.transparent && root !== train;
+        m.receiveShadow = true;
+        root.add(m);
+      }
+    }
+    function paint(w, h, draw) {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      draw(c.getContext("2d"), w, h);
+      return new T.CanvasTexture(c);
+    }
+    function sign(
+      g,
+      x,
+      y,
+      z,
+      w,
+      h,
+      title,
+      line = "",
+      color = "#963747",
+      bg = "#fff2d8",
+      angle = 0,
+    ) {
+      const map = paint(512, 192, (ctx, W, H) => {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = ctx.fillStyle = color;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(9, 9, 494, 174);
+        ctx.textAlign = "center";
+        ctx.font = "900 84px serif";
+        ctx.fillText(title, 256, line ? 105 : 126, 466);
+        ctx.font = "bold 34px sans-serif";
+        ctx.fillText(line, 256, 160, 460);
+      });
+      mesh(
+        g,
+        plane,
+        phong({ map, side: T.DoubleSide }),
+        x,
+        y,
+        z,
+        w,
+        h,
+      ).rotation.y = angle;
+    }
+    const blocks = [];
+    function block(x, z, w, d, h = 10) {
+      blocks.push([x, z, w / 2 + 0.23, d / 2 + 0.23, h]);
+    }
+    function tile(color, grid = false) {
+      return paint(256, 256, (c) => {
+        c.fillStyle = color;
+        c.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 8000; i++) {
+          c.fillStyle = i % 2 ? "#ffffff20" : "#301c4520";
+          c.fillRect(rand() * 256, rand() * 256, 2, 2);
+        }
+        if (grid) {
+          c.strokeStyle = "#988c914f";
+          c.lineWidth = 3;
+          for (let i = 0; i < 256; i += 64)
+            (c.strokeRect(i, i, 256, 256),
+              c.strokeRect(i - 256, i - 256, 256, 256),
+              c.strokeRect(i, 0, 64, 256),
+              c.strokeRect(0, i, 256, 64));
+        }
+      });
+    }
+    function ground(x, z, w, d, y, color, grid = false) {
+      let map = tile(color, grid);
+      map.wrapS = map.wrapT = T.RepeatWrapping;
+      map.repeat.set(w / 2.5, d / 2.5);
+      box(town, phong({ map }), x, y - 0.08, z, w, 0.16, d);
+    }
+    ground(0, 0, 250, 240, -0.04, "#9ab775");
+    ground(0, 0, 7, 148, 0, "#777888");
+    ground(0, 53, 34, 20, 0.01, "#e4c8b5", true);
+    ground(32, 18, 27, 38, 0.01, "#d6c5b2");
+    ground(0, 70, 144, 10, 0.01, "#e4c3aa", true);
+    for (let z = -70; z < 49; z += 5)
+      box(town, cream, 0, 0.009, z, 0.11, 0.015, 2.6);
+    const sides = [-1, 1];
+    for (const s of sides) {
+      ground(s * 6, 0, 5, 88, 0.12, "#dfcec1", true);
+      box(town, cream, s * 3.26, 0.01, 0, 0.1, 0.015, 88);
+      box(town, 0xe8ae38, s * 5.3, 0.13, 0, 0.4, 0.018, 88);
+      for (let j = -1; j <= 1; j++)
+        box(town, 0xffd860, s * 5.3 + j * 0.1, 0.145, 0, 0.045, 0.012, 88);
+      for (let z = -43; z < 44; z += 2) {
+        box(town, 0xece1d7, s * 3.55, 0.09, z, 0.18, 0.16, 1.97);
+        box(town, ink, s * 3.41, 0.015, z, 0.14, 0.02, 0.5);
+        for (let i = -3; i <= 3; i++)
+          box(town, stone, s * 3.41, 0.03, z + i * 0.065, 0.14, 0.01, 0.022);
+      }
+    }
+
+    const names =
+      "麦灯らーめん/Mugi Lantern,春眠珈琲/Nap Coffee,風羽自転車/Kazaha Cycle,栞の坂/Bookmark Hill,花の余白/Bloom Space,桃雲菓子/Peach Cloud,葉音薬房/Leaf Chime,夕凪商店/Dusk Market,散髪こよみ/Koyomi Cuts,星舟食堂/Starboat,鳥笛パン/Birdwhistle,桜帆青果/Petal Sail,水玉文具/Dot Paper,雫屋茶房/Dew Tea,橙月寿司/Amber Moon,砂糖坂/Sugar Rise,虹窓写真/Rainbow Lens,月糸洋品/Luna Thread,木洩日堂/Sunfleck,空色弁当/Sky Bento,朝露生花/Dawn Flora,小枝玩具/Twig Toys,雪灯氷店/Snowlight,綿星雑貨/Cotton Star".split(
+        ",",
+      );
+    const palette = [
+        0xc84c43, 0x34867e, 0x4777aa, 0xdc8641, 0xdb7793, 0x568b54,
+      ],
+      spins = [];
+    function shop(i, s, z) {
+      const g = group(town, s * 8, 0, z, (-s * pi) / 2),
+        trim = palette[i % 6],
+        wall = [0xffdfac, 0xf3b9ad, 0xbcd9d4, 0xf2e3cb][i % 4],
+        height = 6.9 + rand() * 1.8;
+      box(g, wall, 0, (height + 3.3) / 2, -3, 6.88, height - 3.3, 6.2);
+      box(g, wood, 0, 1.64, -3.8, 6.85, 3.28, 4.6);
+      block(s * 11.8, z, 4.6, 6.85, height);
+      for (const side of sides) {
+        box(g, wall, side * 3.15, 1.7, -0.65, 0.55, 3.4, 1.6);
+        block(s * 8.65, z + side * 3.15, 1.6, 0.55);
+        box(g, windows, side * 1.52, 1.62, -1.47, 2.68, 2.6, 0.08);
+        for (let k = 0; k < 4; k++)
+          box(g, wood, side * (0.25 + k * 0.86), 1.6, -1.37, 0.06, 2.7, 0.1);
+        box(g, cream, side * 1.55, 2.45, -1.35, 2.7, 0.06, 0.1);
+        box(g, ink, side * 1.53, 5.43, 0.12, 2.4, 1.85, 0.1);
+        box(g, windows, side * 1.53, 5.43, 0.19, 2.25, 1.71, 0.05);
+        box(g, cream, side * 1.53, 5.43, 0.24, 0.07, 1.7, 0.06);
+        box(g, cream, side * 1.53, 6.45, 0.32, 2.6, 0.09, 0.6);
+      }
+      box(g, ink, 0, height, -3, 7, 0.22, 6.7);
+      box(g, stone, 0, 4.42, 0.5, 6, 0.16, 1);
+      for (let j = -10; j <= 10; j++)
+        box(g, ink, j * 0.285, 4.9, 1, 0.035, 0.92, 0.035);
+      box(g, ink, 0, 5.36, 1, 5.8, 0.05, 0.05);
+      box(g, cream, -2, 4.92, 0.56, 1.24, 0.82, 0.64);
+      pole(g, stone, -2, 4.92, 0.9, 0.34, 0.05).rotation.x = pi / 2;
+      for (let j = -3; j <= 3; j++)
+        box(g, cream, -2 + j * 0.08, 4.92, 0.94, 0.018, 0.55, 0.02);
+      rod(g, ink, V(0, 5.93, 0.65), V(2.8, 5.93, 0.65), 0.025);
+      for (let j = 0; j < 3; j++) {
+        box(
+          g,
+          j === 1 ? trim : cream,
+          0.5 + j * 0.85,
+          5.59,
+          0.65,
+          0.53,
+          0.7,
+          0.04,
+        );
+        box(
+          g,
+          j === 1 ? trim : cream,
+          0.5 + j * 0.85,
+          5.8,
+          0.65,
+          0.78,
+          0.23,
+          0.05,
+        );
+      }
+      pole(g, ink, 2, height + 0.93, -1, 0.035, 2);
+      box(g, ink, 2, height + 1.8, -1, 1.7, 0.04, 0.04);
+      for (let j = -3; j <= 3; j++)
+        box(g, ink, 2 + j * 0.24, height + 1.8, -1, 0.03, 0.03, 0.85);
+      const [name, en] = names[i].split("/");
+      box(g, wood, 0, 3.8, 0.3, 6.56, 1.19, 0.37);
+      sign(
+        g,
+        0,
+        3.8,
+        0.5,
+        6.4,
+        1.08,
+        name,
+        en + "   000-42-" + (3100 + i),
+        i % 2 ? "#fff6da" : "#743547",
+        i % 2 ? "#" + trim.toString(16) : "#fff2da",
+      );
+      sign(
+        g,
+        2.93,
+        3.93,
+        1.25,
+        1.55,
+        1,
+        name.slice(0, 3),
+        "",
+        "#fff5de",
+        "#" + trim.toString(16),
+        -pi / 2,
+      );
+      for (let j = 0; j < 20; j++) {
+        let x = (j - 9.5) * 0.32,
+          c = j % 2 ? trim : cream;
+        box(g, c, x, 2.94, 0.68, 0.322, 0.08, 2.13).rotation.x = 0.28;
+        box(g, c, x, 2.59, 1.7, 0.322, 0.21, 0.07);
+        ball(g, c, x, 2.49, 1.7, 0.161, 0.135, 0.04);
+      }
+      box(g, wood, -1.98, 0.56, 0.78, 1.35, 0.88, 0.84);
+      block(s * 7.22, z - s * 1.98, 0.84, 1.35, 1.4);
+      for (let j = 0; j < 12; j++) {
+        let x = -2.46 + (j % 4) * 0.32,
+          k = Math.floor(j / 4);
+        if (i % 3 === 1) {
+          box(g, wood, x, 1 + k * 0.29, 0.94 - k * 0.22, 0.32, 0.12, 0.26);
+          box(
+            g,
+            palette[(i + j) % 6],
+            x,
+            1.21 + k * 0.29,
+            0.93 - k * 0.22,
+            0.27,
+            0.37,
+            0.04,
+          ).rotation.x = -0.17;
+        } else
+          ball(
+            g,
+            i % 3 ? 0xffbe62 : j % 3 ? 0xe35636 : 0xa8c454,
+            x,
+            1.11,
+            0.52 + k * 0.26,
+            0.145,
+            i % 3 ? 0.085 : 0.145,
+            0.145,
+          );
+      }
+      if (i % 3 === 2) {
+        box(g, glass, -1.98, 1.26, 0.78, 1.34, 0.54, 0.85);
+        box(g, cream, -1.98, 1.54, 0.78, 1.38, 0.05, 0.88);
+      }
+      pole(g, 0xb76a4b, 2, 0.4, 0.8, 0.3, 0.56);
+      for (let j = 0; j < 10; j++)
+        ball(
+          g,
+          j % 3 ? green : pink,
+          2 + rand() * 0.46 - 0.23,
+          0.72 + rand() * 0.45,
+          0.6 + rand() * 0.45,
+          0.15,
+        );
+      if (i === 8) {
+        let p = group(scene, s * 6.7, 1.5, z + s * 2.6);
+        let map = paint(256, 256, (c) => {
+          for (let k = -8; k < 9; k++) {
+            c.fillStyle = ["red", "white", "#285eb5", "white"][(k + 8) & 3];
+            c.beginPath();
+            c.moveTo(0, k * 64);
+            c.lineTo(256, k * 64 + 256);
+            c.lineTo(256, k * 64 + 320);
+            c.lineTo(0, k * 64 + 64);
+            c.fill();
+          }
+        });
+        pole(p, phong({ map }), 0, 0, 0, 0.18, 1.4);
+        for (let a of sides) ball(p, cream, 0, a * 0.72, 0, 0.2);
+        spins.push(p);
+      }
+    }
+    for (let i = 0; i < 24; i++) shop(i, i < 12 ? -1 : 1, ((i % 12) - 5.5) * 7);
+    function lantern(g, x, y, z) {
+      pole(g, ink, x, y, z, 0.121, 0.55);
+      ball(g, light, x, y, z, 0.18, 0.24, 0.18);
+      for (let a of sides) pole(g, red, x, y + a * 0.16, z, 0.15, 0.055);
+    }
+    function cable(a, b, dip) {
+      let before = a;
+      for (let i = 1; i <= 8; i++) {
+        let p = a.clone().lerp(b, i / 8);
+        p.y -= dip * sin((pi * i) / 8);
+        rod(town, ink, before, p, 0.018);
+        before = p;
+      }
+    }
+    for (let z = -42; z <= 42; z += 14) {
+      for (const s of sides) {
+        let x = s * 4.08;
+        pole(town, ink, x, 2.45, z, 0.073, 4.9);
+        box(town, ink, x - s * 0.46, 4.9, z, 0.98, 0.064, 0.08);
+        ball(town, light, x - s * 0.86, 4.7, z, 0.25, 0.29, 0.25);
+        box(town, red, x + s * 0.46, 3.76, z, 0.82, 1.4, 0.06);
+        sign(
+          town,
+          x + s * 0.46,
+          3.75,
+          z + 0.04,
+          0.78,
+          1.35,
+          "桜 祭",
+          "春 • 桜ヶ丘",
+          "#fff2dc",
+          "#c54962",
+        );
+        if (s < 0) {
+          pole(town, stone, -6, 4.6, z + 2, 0.145, 9.2);
+          for (let h of [7.4, 8.9]) {
+            box(town, ink, -6, h, z + 2, 2, 0.08, 0.08);
+            if (z < 42)
+              for (let j of [-0.84, 0, 0.84])
+                cable(V(-6 + j, h, z + 2), V(-6 + j, h, z + 16), 0.55);
+          }
+        }
+      }
+      cable(V(-4.08, 4.85, z), V(4.08, 4.85, z), 0.65);
+      for (let j = -5; j <= 5; j++)
+        lantern(town, j * 0.69, 4.59 - 0.65 * cos(((j * 0.69) / 8.16) * pi), z);
+    }
+    for (let i = -3; i <= 3; i++)
+      box(town, cream, i * 0.88, 0.018, -44, 0.52, 0.02, 2);
+    pole(town, stone, -3.9, 1.45, -45, 0.048, 2.9);
+    mesh(
+      town,
+      new T.CircleGeometry(0.66, 3, pi / 2),
+      red,
+      -3.9,
+      2.65,
+      -44.93,
+    ).rotation.z = pi;
+    sign(
+      town,
+      -3.9,
+      2.78,
+      -44.89,
+      0.76,
+      0.25,
+      "止まれ",
+      "",
+      "white",
+      "#dd301e",
+    );
+    function bench(g, x, y, z, a = 0) {
+      let b = group(g, x, y, z, a);
+      for (let j = 0; j < 4; j++)
+        box(b, wood, 0, 0.47, j * 0.14 - 0.21, 2, 0.09, 0.123);
+      for (let j of sides) box(b, ink, 0.77 * j, 0.24, 0, 0.1, 0.48, 0.45);
+    }
+    bench(town, 4.48, 0.12, 9, -pi / 2);
+    pole(town, green, 4, 1.48, 7.6, 0.05, 2.8);
+    sign(town, 4, 2.46, 7.6, 1.15, 0.75, "桜坂東", "BUS  07 • 14", "#276860");
+    box(town, green, 4.4, 3.15, 9, 1.65, 0.11, 3.5);
+    // Flower clusters
+    const bloom = paint(256, 256, (c) => {
+      let grad = c.createRadialGradient(128, 128, 0, 128, 128, 124);
+      grad.addColorStop(0, "#ffc1d5");
+      grad.addColorStop(0.66, "#ffcadee0");
+      grad.addColorStop(1, "#ffe2ed00");
+      c.fillStyle = grad;
+      c.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 43; i++) {
+        let a = i * 2.4,
+          r = Math.sqrt(i) * 15;
+        c.save();
+        c.translate(128 + cos(a) * r, 128 + sin(a) * r);
+        c.rotate(a);
+        let size = 0.53 + rand() * 0.61;
+        c.scale(size, size);
+        for (let k = 0; k < 5; k++) {
+          c.rotate(tau / 5);
+          c.fillStyle = ["#ffe5ec", "#fff6f5", "#ffcede"][i % 3];
+          c.beginPath();
+          c.moveTo(0, 0);
+          c.bezierCurveTo(-14, -12, -9, -26, -3, -23);
+          c.lineTo(0, -19);
+          c.lineTo(3, -23);
+          c.bezierCurveTo(10, -26, 13, -12, 0, 0);
+          c.fill();
+        }
+        c.fillStyle = "#d35373";
+        c.beginPath();
+        c.arc(0, 0, 5, 0, tau);
+        c.fill();
+        for (let k = 0; k < 9; k++) {
+          c.rotate(0.7);
+          c.strokeStyle = "#df7082";
+          c.beginPath();
+          c.moveTo(0, 0);
+          c.lineTo(0, 10);
+          c.stroke();
+          c.fillStyle = "#ffb05e";
+          c.fillRect(-1, 9, 2, 2);
+        }
+        c.restore();
+      }
+    });
+    const petals = phong({
+      map: bloom,
+      alphaTest: 0.38,
+      side: T.DoubleSide,
+      vertexColors: true,
+      emissive: 0x401822,
+    });
+    petals.onBeforeCompile = (shader) => {
+      shader.uniforms.clock = clock;
+      shader.vertexShader =
+        "uniform float clock;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          "vec3 transformed=position; transformed.x+=.078*sin(clock*1.55+position.z*.62+position.y*.37);transformed.y+=.046*cos(clock+position.x);",
+        );
+    };
+    const crowns = [],
+      fall = [],
+      filler = new T.IcosahedronGeometry(1, 1),
+      twig = new T.CylinderGeometry(0.62, 1, 1, 6);
+    function tree(x, z, s, base = 0) {
+      let trunk = group(town, x, base, z);
+      trunk.scale.setScalar(s);
+      block(x, z, 0.64 * s, 0.64 * s, 2 * s);
+      let cards = group(),
+        tips = [];
+      rod(trunk, 0x603d40, V(0, 0, 0), V(0.13, 1.68, 0), 0.4, twig);
+      function fork(p, a, l, n) {
+        let end = p
+          .clone()
+          .add(
+            V(
+              cos(a) * l,
+              (n === 0 ? -0.33 : n === 3 ? 1.33 : 0.48) + rand() * 0.43,
+              sin(a) * l,
+            ),
+          );
+        rod(trunk, 0x69454a, p, end, [0.042, 0.078, 0.13, 0.225][n], twig);
+        if (n) {
+          for (let side of sides)
+            fork(end, a + side * (0.29 + rand() * 0.67), l * 0.84, n - 1);
+        } else tips.push(end);
+      }
+      for (let i = 0; i < 4; i++)
+        fork(V(0.13, 1.46, 0), (i * pi) / 2 + rand() * 0.6, 1.06, 3);
+      for (let i = 0; i < 40; i++) {
+        let p = i < 32 ? tips[i] : V(rand() * 2 - 1, 5, rand() * 2 - 1);
+        mesh(trunk, filler, 0xffb9cb, p.x, p.y, p.z, 0.86, 0.52, 0.86);
+        for (let j = 0; j < 18; j++) {
+          let a = rand() * tau,
+            u = rand() * 2 - 1,
+            r = Math.sqrt(1 - u * u) * (1 + rand() * 0.48),
+            w = (0.69 + rand() * 0.6) * s;
+          let b = mesh(
+            cards,
+            plane,
+            petals,
+            x + (p.x + r * cos(a)) * s,
+            base + (p.y + u * 0.97) * s,
+            z + (p.z + r * sin(a)) * s,
+            w,
+            w,
+          );
+          b.quaternion.setFromUnitVectors(
+            V(0, 0, 1),
+            V(r * cos(a), u * 1.4, r * sin(a)).normalize(),
+          );
+          b.rotateZ(a * 7);
+          b.userData.tint = u < -0.46 ? 0xffc6d2 : u < 0 ? 0xffdae6 : 0xfff9ff;
+        }
+      }
+      cards.children.sort((a, b) => (a.id % 18) - (b.id % 18));
+      bake(cards);
+      crowns.push(cards.children[0]);
+      for (let i = 0; i < 260; i++) {
+        let a = rand() * tau,
+          r = rand() * 4.3 * s,
+          px = x + r * cos(a),
+          pz = z + r * sin(a);
+        mesh(
+          town,
+          plane,
+          i % 2 ? pink : 0xffebed,
+          px,
+          abs(px) > 3.5 && abs(px) < 8.5 && abs(pz) < 44
+            ? 0.158
+            : abs(pz) < 44
+              ? 0.023
+              : 0.03,
+          pz,
+          0.046,
+          0.083,
+        ).rotation.set(-pi / 2, 0, a);
+        fall.push(px, rand() * 8, pz);
+      }
+    }
+    for (let z = -39; z <= 39; z += 13)
+      for (let s of sides) tree(4.27 * s, z + 2.8, 0.87, 0.12);
+    for (let x = -61; x < 62; x += 6.1) for (let z of [67, 73]) tree(x, z, 1);
+    tree(0, 54, 1.86);
+    tree(41, 9, 1.35);
+    for (let i = 0; i < 10; i++) {
+      let a = (i * tau) / 10;
+      bench(town, 3.28 * sin(a), 0, 54 + 3.28 * cos(a), a);
+    }
+    sign(
+      town,
+      2,
+      1.24,
+      57,
+      1.86,
+      0.76,
+      "百年桜",
+      "1926 • SAKURA",
+      "#963747",
+      "#fff2d8",
+      pi,
+    );
+    pole(town, wood, 2, 0.6, 57, 0.055, 1.2);
+    const rainGeo = new T.BufferGeometry();
+    rainGeo.setAttribute("position", new T.Float32BufferAttribute(fall, 3));
+    const rain = new T.Points(
+      rainGeo,
+      new T.ShaderMaterial({
+        uniforms: { clock },
+        vertexShader: `uniform float clock;varying float a;void main(){vec3 p=position;a=clock*2.+p.x*11.;p.y=mod(p.y-clock*(.59+.22*sin(p.x*9.)),8.);p.x+=sin(a*.5)+1.2*cos(p.y*.6);p.z+=sin(a+p.y)*.6;vec4 q=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*q;gl_PointSize=clamp(39./-q.z,1.,17.);}`,
+        fragmentShader: `varying float a;void main(){vec2 p=gl_PointCoord-.5;p=mat2(cos(a),sin(a),-sin(a),cos(a))*p;if(length(p*vec2(1.8,1.))>.49)discard;gl_FragColor=vec4(1.,.78,.85,1.);}`,
+      }),
+    );
+    scene.add(rain);
+
+    // Island platform and tracks
+    for (let z of [-51, -59]) {
+      box(town, stone, 0, 0, z, 188, 0.08, 3.5);
+      for (let x = -94; x < 94; x += 0.72)
+        box(town, wood, x, 0.064, z, 0.22, 0.07, 2.8);
+      for (let s of sides)
+        box(town, ink, 0, 0.12, z + s * 0.76, 188, 0.09, 0.09);
+      box(town, stone, 0, 0.082, z, 7, 0.1, 1.4);
+      for (let x = -82; x < 88; x += 14) {
+        pole(town, ink, x, 3, z + 2, 0.075, 6);
+        box(town, ink, x, 5.8, z + 1, 0.09, 0.08, 2.5);
+        cable(V(x, 5.8, z), V(x + 14, 5.8, z), 0.19);
+      }
+    }
+    box(town, stone, 25, 0.52, -55, 34, 1.12, 4.65);
+    for (let i = 0; i < 6; i++)
+      box(
+        town,
+        stone,
+        5.25 + i * 0.5,
+        0.09 * (i + 1),
+        -55,
+        0.5,
+        0.18 * (i + 1),
+        3,
+      );
+    box(town, green, 25, 4.48, -55, 30, 0.24, 5);
+    for (let s of sides)
+      box(town, 0xf4c351, 25, 1.1, -55 + s * 1.93, 34, 0.03, 0.32);
+    for (let x = 11; x <= 39; x += 7) {
+      pole(town, cream, x, 2.79, -55, 0.128, 3.46);
+      box(town, light, x, 4.29, -55, 2.7, 0.1, 0.28);
+      bench(town, x + 1.5, 1.08, -55);
+    }
+    sign(
+      town,
+      15,
+      3.54,
+      -54.9,
+      3.9,
+      1.13,
+      "桜ヶ丘",
+      "← 花瀬    Sakuragaoka    青雲 →",
+      "#175c59",
+    );
+    sign(
+      town,
+      9,
+      2.5,
+      -55,
+      2.5,
+      0.95,
+      "桜ヶ丘",
+      "SAKURAGAOKA",
+      "#226257",
+      "#fffdf8",
+      -pi / 2,
+    );
+    for (let x of [20, 21.3]) {
+      box(town, red, x, 2.17, -55, 1.2, 2.18, 0.8);
+      box(town, light, x, 2.69, -54.58, 1.07, 0.88, 0.05);
+      box(town, ink, x, 1.47, -54.58, 0.78, 0.24, 0.05);
+      for (let j = 0; j < 18; j++)
+        pole(
+          town,
+          palette[j % 6],
+          x - 0.45 + (j % 6) * 0.18,
+          2.4 + Math.floor(j / 6) * 0.29,
+          -54.52,
+          0.062,
+          0.22,
+        );
+    }
+    const train = group(scene, 0, 0, -51),
+      ring = new T.TorusGeometry(1, 0.105, 5, 16);
+    for (let x of [-6.15, 6.15]) {
+      let g = group(train, x);
+      box(g, ink, 0, 0.65, 0, 11.7, 0.66, 2.48);
+      box(g, cream, 0, 1.42, 0, 12, 0.96, 2.85);
+      box(g, green, 0, 1.66, 0, 12.04, 0.36, 2.9);
+      box(g, cream, 0, 3.44, 0, 12, 0.44, 2.85);
+      box(g, stone, 0, 3.78, 0, 10, 0.25, 2.25);
+      for (let s of sides) {
+        box(g, glass, 0, 2.56, s * 1.4, 12, 1.34, 0.04);
+        box(g, glass, s * 5.96, 2.56, 0, 0.04, 1.34, 2.78);
+        box(g, green, s * 6, 2.55, 0, 0.08, 1.4, 0.11);
+        box(g, light, s * 6.04, 1.47, 0.92, 0.06, 0.19, 0.44);
+        box(g, light, s * 6.04, 1.47, -0.92, 0.06, 0.19, 0.44);
+        box(g, 0xb75770, 0, 1.48, s * 0.95, 9, 0.32, 0.6);
+        box(g, 0xb75770, 0, 1.8, s * 1.23, 9, 0.64, 0.14);
+        for (let j = -5; j <= 5; j++) {
+          box(g, cream, j * 1.17, 2.56, s * 1.4, 0.14, 1.36, 0.09);
+          rod(g, ink, V(j, 3.22, s * 0.72), V(j, 2.97, s * 0.72), 0.016);
+          mesh(g, ring, cream, j, 2.87, s * 0.72, 0.105, 0.105, 0.105);
+        }
+        for (let j of [-4, 4])
+          pole(g, ink, j, 0.54, s * 1.15, 0.38, 0.24).rotation.x = pi / 2;
+      }
+    }
+    bake(train);
+    let barriers = [],
+      signals = [0, 1].map(() => phong({ color: 0x461526 }));
+    for (let s of sides) {
+      let x = -3.62 * s,
+        z = -55 + 6.65 * s;
+      pole(town, ink, x, 1.85, z, 0.09, 3.7);
+      for (let j = 0; j < 8; j++)
+        pole(town, 0xffbf23, x, 0.24 + j * 0.41, z, 0.1, 0.19);
+      for (let j of sides) {
+        box(town, 0xffc424, x, 3.61, z, 1.34, 0.16, 0.11).rotation.z = j * 0.78;
+        ball(town, signals[(j + 1) / 2], x + j * 0.3, 2.85, z, 0.21);
+      }
+      let arm = group(scene, x, 0.96, z);
+      for (let i = 0; i < 16; i++)
+        box(
+          arm,
+          i % 2 ? ink : 0xffc422,
+          s * (i + 0.5) * 0.44,
+          0,
+          0,
+          0.44,
+          0.112,
+          0.112,
+        );
+      bake(arm);
+      barriers.push({ arm, s });
+    }
+    const cars = [];
+    for (let s of sides) {
+      const body = group(),
+        color = s === 1 ? 0xd5504a : 0x6ea6cc;
+      let shape = new T.Shape();
+      shape.moveTo(-2, 0.32);
+      shape.lineTo(-1.66, 0.32);
+      for (let x of [-1.24, 1.24]) {
+        shape.lineTo(x - 0.41, 0.32);
+        shape.absarc(x, 0.32, 0.41, pi, 0, true);
+      }
+      for (let [x, y] of [
+        [2, 0.32],
+        [2, 0.92],
+        [1.13, 1.06],
+        [0.48, 1.67],
+        [-1.27, 1.67],
+        [-1.89, 1.14],
+        [-2, 0.32],
+      ])
+        shape.lineTo(x, y);
+      mesh(
+        body,
+        new T.ExtrudeGeometry(shape, { depth: 1.68, bevelEnabled: false }),
+        color,
+        0,
+        0,
+        -0.84,
+      );
+      for (let j of sides) {
+        box(body, ink, -0.4, 1.3, j * 0.85, 1.72, 0.5, 0.03);
+        box(body, color, -0.4, 1.3, j * 0.88, 0.09, 0.54, 0.04);
+        box(
+          body,
+          ink,
+          j === 1 ? 0.825 : -1.61,
+          1.35,
+          0,
+          0.055,
+          0.84,
+          1.56,
+        ).rotation.z = j * 0.81;
+        box(body, light, 2, 0.76, j * 0.56, 0.04, 0.21, 0.4);
+        box(body, red, -1.98, 0.64, j * 0.56, 0.07, 0.25, 0.41);
+        sign(
+          body,
+          j * 2.02,
+          0.56,
+          0,
+          0.55,
+          0.24,
+          "桜丘 503",
+          s > 0 ? "は 32-10" : "よ 12-63",
+          "#1a654d",
+          "white",
+          (j * pi) / 2,
+        );
+      }
+      bake(body);
+      let wheels = [];
+      for (let x of [-1.24, 1.24])
+        for (let j of sides) {
+          let wheel = group(body, x, 0.35, j * 0.78);
+          pole(wheel, ink, 0, 0, 0, 0.35, 0.24).rotation.x = pi / 2;
+          box(wheel, stone, 0, 0, j * 0.13, 0.49, 0.11, 0.04);
+          box(wheel, stone, 0, 0, j * 0.13, 0.11, 0.49, 0.04);
+          bake(wheel);
+          wheels.push(wheel);
+        }
+      body.rotation.y = (s * pi) / 2;
+      body.position.set(-s * 1.7, 0, s === 1 ? -32 : -71);
+      cars.push({ body, wheels, s });
+    }
+    // Shrine precinct
+    function torii(z, h) {
+      let g = group(town, 32, 0, z);
+      g.scale.setScalar(h);
+      for (let j of sides) {
+        pole(g, red, j * 0.49, 0.46, 0, 0.056, 0.92);
+        pole(g, ink, j * 0.49, 0.1, 0, 0.068, 0.2);
+        block(32 + j * 0.49 * h, z, 0.12 * h, 0.12 * h, h);
+      }
+      box(g, red, 0, 0.74, 0, 1.39, 0.07, 0.09);
+      box(g, red, 0, 0.95, 0, 1.58, 0.1, 0.13);
+      box(g, ink, 0, 1.02, 0, 1.7, 0.07, 0.17);
+      box(g, ink, 0, 0.836, 0.08, 0.16, 0.21, 0.03);
+    }
+    torii(34, 6.5);
+    for (let i = 0; i < 7; i++) torii(29 - i * 1.8, 3.42);
+    function roof(x, y, z, w, d) {
+      for (let j of sides)
+        box(
+          town,
+          green,
+          x,
+          y,
+          z + j * d * 0.244,
+          w,
+          0.22,
+          d * 0.57,
+        ).rotation.x = j * 0.47;
+      box(town, 0x275554, x, y + d * 0.14, z, w + 0.15, 0.27, 0.26);
+    }
+    roof(32, 5.25, 7, 13, 8);
+    box(town, wood, 32, 2.63, 7, 10, 3.49, 5);
+    block(32, 7, 10, 5);
+    for (let i = 0; i < 6; i++)
+      box(
+        town,
+        stone,
+        32,
+        (i + 1) * 0.085,
+        13.4 - 0.54 * i,
+        9,
+        0.17 * (i + 1),
+        0.54,
+      );
+    box(town, wood, 32, 0.5, 10.15, 11, 1, 1.67);
+    for (let j = -2; j <= 2; j++) {
+      pole(town, red, 32 + j * 2.3, 2.69, 10, 0.19, 3.5);
+      rod(
+        town,
+        wood,
+        V(32 + j * 1.72, 6.72, 6),
+        V(32 + j * 1.72, 6.72, 8),
+        0.17,
+      );
+    }
+    for (let s of sides) {
+      for (let j of sides)
+        rod(
+          town,
+          cream,
+          V(32 + s * 5, 5.54, 7 - j),
+          V(32 + s * 5, 7.88, 7 + j * 1.49),
+          0.115,
+        );
+      for (let z of [16, 21, 26, 31]) {
+        let x = 32 + s * 3.54;
+        pole(town, stone, x, 0.76, z, 0.21, 1.5);
+        box(town, light, x, 1.67, z, 0.54, 0.56, 0.54);
+        mesh(town, cone, stone, x, 2.14, z, 0.67, 0.58, 0.67);
+        ball(town, stone, x, 2.46, z, 0.11);
+      }
+      let fox = group(town, 32 + s * 3.1, 0, 14.6);
+      box(fox, stone, 0, 0.43, 0, 1.28, 0.86, 1.26);
+      ball(fox, cream, 0, 1.41, 0, 0.39, 0.65, 0.39);
+      ball(fox, red, 0, 1.84, 0, 0.42, 0.16, 0.41);
+      ball(fox, cream, 0, 2.12, 0, 0.43, 0.4, 0.39);
+      ball(fox, cream, 0, 2, 0.36, 0.25, 0.16, 0.26);
+      ball(fox, ink, 0, 2, 0.59, 0.064);
+      for (let j of sides) {
+        mesh(fox, cone, cream, j * 0.26, 2.52, 0, 0.18, 0.5, 0.17);
+        ball(fox, ink, j * 0.19, 2.16, 0.35, 0.055, 0.035, 0.04);
+      }
+      ball(fox, cream, s * 0.49, 1.47, -0.29, 0.22, 0.74, 0.23).rotation.z =
+        -s * 0.53;
+    }
+    box(town, wood, 32, 1.53, 11.48, 2.2, 0.81, 0.98);
+    for (let i = -5; i <= 5; i++)
+      box(town, ink, 32 + i * 0.19, 1.95, 11.48, 0.09, 0.05, 0.95);
+    ball(town, 0xd1a451, 32, 4, 11, 0.36);
+    pole(town, cream, 32, 3.02, 11, 0.067, 1.83);
+    roof(24, 3.5, 22, 5, 4);
+    box(town, stone, 24, 0.52, 22, 3, 1, 1.7);
+    box(town, 0x72bfcb, 24, 1.03, 22, 2.7, 0.08, 1.45);
+    for (let s of sides)
+      for (let j of sides)
+        pole(town, wood, 24 + 2 * s, 1.6, 22 + j * 1.5, 0.092, 3.2);
+    for (let i = 0; i < 5; i++) {
+      let x = 38 + i * 0.86;
+      ball(town, stone, x, 0.5, 23, 0.34, 0.56, 0.34);
+      ball(town, red, x, 0.83, 23, 0.34, 0.17, 0.35);
+      ball(town, stone, x, 1.17, 23, 0.32);
+      for (let s of sides) ball(town, ink, x + s * 0.12, 1.19, 23.3, 0.036);
+    }
+    for (let j of sides) pole(town, wood, 40 + j * 2, 1.25, 18, 0.08, 2.5);
+    for (let j = 0; j < 3; j++) {
+      box(town, wood, 40, 2.34 - j * 0.57, 18, 4.4, 0.09, 0.1);
+      for (let i = 0; i < 8; i++) {
+        let x = 38.25 + i * 0.5;
+        box(town, 0xf6c58b, x, 2.04 - j * 0.57, 18, 0.43, 0.39, 0.06);
+        ball(town, red, x, 2.04 - j * 0.57, 18.04, 0.068);
+      }
+    }
+    pole(town, cream, 41, 1.6, 9, 0.55, 0.16);
+    ground(0, 87, 222, 22, 0.005, "#69b5cf");
+    for (let i = 0; i < 520; i++)
+      box(
+        town,
+        0xa9ddea,
+        rand() * 170 - 85,
+        0.019,
+        76 + rand() * 22,
+        rand() * 2,
+        0.01,
+        0.045,
+      );
+    for (let z of [67.7, 72.3])
+      for (let x = -66; x < 66; x += 6)
+        cable(V(x, 2.91, z), V(x + 6, 2.91, z), 0.23);
+    for (let x = -66; x <= 66; x += 6) {
+      lantern(town, x, 2.63, 67.7);
+      lantern(town, x, 2.63, 72.3);
+      for (let j of sides) {
+        let z = j === 1 ? 103 : -76;
+        box(town, cream, x, 2, z, 5.55, 4, 5);
+        roof(x, 4.36, z, 6, 6);
+        box(town, windows, x, 2.48, z - j * 2.54, 3.8, 1.66, 0.08);
+      }
+    }
+    for (let i = 0; i < 52; i++) {
+      let a = (i * tau) / 52;
+      mesh(
+        town,
+        cone,
+        i % 2 ? 0x7698a4 : 0x8194a9,
+        145 * cos(a),
+        4,
+        145 * sin(a),
+        27,
+        35 + rand() * 53,
+        28,
+      );
+    }
+    for (let [x, z, w, d] of [
+      [24, 22, 3, 1.7],
+      [32, 11.48, 2.2, 1],
+      [20.65, -55, 2.5, 0.8],
+      [4.48, 9, 0.55, 2],
+      [40, 18, 4, 0.3],
+    ])
+      block(x, z, w, d, 3);
+    bake(town);
+
+    const toon = phong({ vertexColors: true }),
+      outline = phong({ color: 0x211c30, side: T.BackSide });
+    toon.onBeforeCompile = (s) =>
+      (s.fragmentShader = s.fragmentShader.replace(
+        /gl_FragColor\s*=\s*vec4\( outgoingLight,/,
+        "outgoingLight=diffuseColor.rgb*mix(vec3(.63,.55,.75),vec3(1.04),step(.32,dot(normal,vec3(.4,.7,.58))));\ngl_FragColor = vec4( outgoingLight,",
+      ));
+    outline.onBeforeCompile = (s) =>
+      (s.vertexShader = s.vertexShader.replace(
+        "#include <begin_vertex>",
+        "vec3 transformed=position+normal*.008;",
+      ));
+    function part(g) {
+      bake(g);
+      for (let obj of [...g.children])
+        if (obj.material === solid) {
+          obj.material = toon;
+          g.add(new T.Mesh(obj.geometry, outline));
+        }
+    }
+    const faces = [0, 1].map((closed) =>
+      phong({
+        transparent: true,
+        map: paint(256, 192, (c) => {
+          for (let x of [77, 179]) {
+            c.fillStyle = "#ff909778";
+            c.beginPath();
+            c.ellipse(x, 122, 29, 11, 0, 0, tau);
+            c.fill();
+            if (!closed)
+              for (let [y, w, h, color] of [
+                [81, 24, 33, "#302033"],
+                [84, 20, 28, "white"],
+                [84, 16, 27, "#48334f"],
+                [97, 13, 12, "#a36268"],
+                [71, 7, 8, "white"],
+                [96, 4, 4, "white"],
+              ]) {
+                c.fillStyle = color;
+                c.beginPath();
+                c.ellipse(x + (w === 7 ? -6 : 0), y, w, h, 0, 0, tau);
+                c.fill();
+              }
+            c.strokeStyle = "#341f34";
+            c.lineWidth = 7;
+            c.beginPath();
+            c.arc(
+              x,
+              closed ? 80 : 82,
+              30,
+              closed ? 0.34 : 3.45,
+              closed ? 2.8 : 6,
+            );
+            c.stroke();
+          }
+          c.lineWidth = 4;
+          c.beginPath();
+          c.arc(128, 125, 16, 0.64, 2.5);
+          c.stroke();
+        }),
+      }),
+    );
+    const residents = [],
+      skin = 0xffd8bd;
+    function citizen(i, x, y, z, job, angle) {
+      let root = group(scene, x, y, z, angle),
+        body = group(root),
+        hair = [0x392739, 0x714037, 0x34324c, 0x994f43, 0x4a3336][i % 5],
+        cloth = [cream, 0x363550, palette[i % 6]][i % 3];
+      ball(body, cloth, 0, 1, 0, 0.208, 0.317, 0.137);
+      mesh(
+        body,
+        new T.CylinderGeometry(0.154, 0.273, 0.31, 14),
+        i % 3 === 2 ? cloth : ink,
+        0,
+        0.747,
+        0,
+      );
+      for (let s of sides)
+        box(
+          body,
+          i % 3 === 0 ? ink : cream,
+          s * 0.085,
+          1.165,
+          0.094,
+          0.072,
+          0.225,
+          0.04,
+        ).rotation.z = s * 0.72;
+      if (i % 3 !== 2) ball(body, red, 0, 1.05, 0.138, 0.048, 0.1, 0.024);
+      ball(body, skin, 0, 1.478, 0.029, 0.232, 0.24, 0.215);
+      ball(body, hair, 0, 1.548, -0.048, 0.26, 0.266, 0.24);
+      for (let j = -3; j <= 3; j++)
+        mesh(
+          body,
+          cone,
+          hair,
+          j * 0.061,
+          1.649,
+          0.206 - j * j * 0.009,
+          0.061,
+          0.238 + rand() * 0.089,
+          0.053,
+        ).rotation.z = pi + j * 0.1;
+      for (let s of sides)
+        ball(body, hair, s * 0.211, 1.469, 0.032, 0.058, 0.199, 0.123);
+      if (i % 4 < 2)
+        ball(body, hair, 0, 1.385, -0.139, 0.244, i % 4 ? 0.21 : 0.44, 0.145);
+      part(body);
+      let face = mesh(root, plane, faces[0], 0, 1.46, 0.246, 0.41, 0.298);
+      let tails = [],
+        joints = [];
+      if (i % 4 > 1)
+        for (let s of i % 4 === 2 ? [0] : sides) {
+          let tail = group(root, s * 0.215, 1.63, -0.206);
+          ball(tail, hair, s * 0.065, -0.234, -0.064, 0.088, 0.293, 0.103);
+          ball(tail, red, 0, 0, 0, 0.064);
+          part(tail);
+          tails.push(tail);
+        }
+      for (let s of sides)
+        for (let arm of [false, true]) {
+          let joint = group(
+              root,
+              s * (arm ? 0.211 : 0.097),
+              arm ? 1.187 : 0.766,
+              0,
+            ),
+            len = arm ? 0.276 : 0.36,
+            r = arm ? 0.066 : 0.081;
+          pole(joint, arm ? cloth : ink, 0, -len / 2, 0, r, len);
+          part(joint);
+          let limb = group(joint, 0, -len, 0);
+          pole(
+            limb,
+            arm ? skin : i % 3 === 0 ? cream : ink,
+            0,
+            -len / 2,
+            0,
+            r * 0.85,
+            len,
+          );
+          ball(
+            limb,
+            arm ? skin : 0x402d38,
+            0,
+            -len,
+            arm ? 0 : 0.043,
+            r,
+            0.061,
+            arm ? r : 0.132,
+          );
+          part(limb);
+          joints.push({ joint, limb, s, arm });
+        }
+      if (job === "ride") {
+        let bike = group(root, 0, -0.24, 0);
+        for (let s of sides) {
+          mesh(
+            bike,
+            ring,
+            ink,
+            0,
+            0.36,
+            s * 0.54,
+            0.351,
+            0.351,
+            0.351,
+          ).rotation.y = pi / 2;
+          rod(bike, green, V(0, 0.36, s * 0.54), V(0, 0.85, s * 0.26), 0.04);
+          rod(bike, green, V(0, 0.36, s * 0.54), V(0, 0.4, 0), 0.034);
+          rod(bike, green, V(0, 0.4, 0), V(0, 0.85, s * 0.26), 0.031);
+        }
+        rod(bike, ink, V(-0.3, 0.98, 0.38), V(0.3, 0.98, 0.38), 0.025);
+        rod(bike, ink, V(0, 0.7, 0.38), V(0, 0.98, 0.38), 0.03);
+        part(bike);
+      }
+      residents.push({ root, face, tails, joints, i, job, x, z, angle });
+    }
+    for (let i = 0; i < 16; i++)
+      citizen(
+        i,
+        i % 2 ? 5.49 : -5.54,
+        0.13,
+        -40 + 5 * i,
+        "walk",
+        i % 4 < 2 ? 0 : pi,
+      );
+    for (let i = 0; i < 4; i++) {
+      citizen(
+        i + 16,
+        4.6 + (i % 2) * 1.3,
+        0,
+        51 + Math.floor(i / 2) * 2.8,
+        "chat",
+        i % 2 ? -pi / 2 : pi / 2,
+      );
+      citizen(i + 20, 12 + i * 4, 1.1, -53.76, "wait", 0);
+      citizen(i + 24, 30 + i * 1.3, 0, 15, "pray", pi);
+      citizen(
+        i + 28,
+        i * 30,
+        0.25,
+        69 + (i % 2) * 2,
+        "ride",
+        i % 2 ? pi / 2 : -pi / 2,
+      );
+    }
+    function crowd(t) {
+      for (let {
+        root,
+        face,
+        tails,
+        joints,
+        i,
+        job,
+        x,
+        z,
+        angle,
+      } of residents) {
+        let phase = t * 5 + i,
+          walk = job === "walk",
+          ride = job === "ride";
+        if (walk)
+          root.position.z =
+            ((((z + 42 + t * 1.05 * cos(angle)) % 84) + 84) % 84) - 42;
+        if (ride)
+          root.position.x =
+            ((((x + t * 3.8 * sin(angle)) % 118) + 118) % 118) - 59;
+        root.visible = root.position.distanceToSquared(camera.position) < 1156;
+        if (!root.visible) continue;
+        root.rotation.x =
+          job === "pray" ? -0.35 * (1 + sin(t * 1.6 + i)) : ride ? 0.16 : 0;
+        if (job === "chat") root.rotation.y = angle + 0.17 * sin(t + i);
+        face.material = faces[+(sin(t * 1.9 + i * 2.32) > 0.994)];
+        for (let tail of tails) tail.rotation.x = 0.27 + 0.23 * sin(phase);
+        for (let { joint, limb, s, arm } of joints) {
+          let stride = sin(phase) * s;
+          joint.rotation.x = ride
+            ? arm
+              ? -0.88
+              : -0.87 + stride * 0.51
+            : walk
+              ? (arm ? 0.46 : -0.52) * stride
+              : job === "pray" && arm
+                ? -0.85
+                : job === "chat" && arm
+                  ? -0.32 + 0.27 * stride
+                  : 0;
+          limb.rotation.x = arm
+            ? -0.33
+            : ride
+              ? 1.17 - 0.53 * cos(phase) * s
+              : walk
+                ? 0.79 * max(0, cos(phase) * s)
+                : 0;
+        }
+      }
+    }
+    let audio,
+      master,
+      rumble,
+      muted = false,
+      nextBird = 0,
+      nextBell = 0;
+    function sound() {
+      if (!audio) {
+        audio = new AudioContext();
+        master = audio.createGain();
+        master.connect(audio.destination);
+        let buffer = audio.createBuffer(
+            1,
+            audio.sampleRate * 4,
+            audio.sampleRate,
+          ),
+          samples = buffer.getChannelData(0);
+        for (let i = 0; i < samples.length; i++)
+          samples[i] = Math.random() * 2 - 1;
+        function noise(freq, level) {
+          let source = audio.createBufferSource(),
+            filter = audio.createBiquadFilter(),
+            gain = audio.createGain();
+          source.buffer = buffer;
+          source.loop = true;
+          filter.frequency.value = freq;
+          gain.gain.value = level;
+          source.connect(filter).connect(gain).connect(master);
+          source.start();
+          return gain;
+        }
+        noise(560, 0.068);
+        rumble = noise(179, 0);
+      }
+      audio.resume();
+      master.gain.value = muted ? 0 : 0.62;
+      $("sound").textContent = muted ? "♫ 静音" : "♫ 有声";
+    }
+    function tone(freq, end, len, vol, delay = 0) {
+      let osc = audio.createOscillator(),
+        g = audio.createGain(),
+        now = audio.currentTime + delay;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(end, now + len);
+      g.gain.setValueAtTime(vol, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + len);
+      osc.connect(g).connect(master);
+      osc.start(now);
+      osc.stop(now + len);
+    }
+    function mute() {
+      muted = !muted;
+      sound();
+    }
+    $("sound").onclick = () => (audio ? mute() : sound());
+    let closed = false;
+    function transit(t, dt) {
+      const k = t % 48;
+      train.position.x =
+        k < 16
+          ? 25 - 130 * (1 - k / 16) ** 2
+          : k < 30
+            ? 25
+            : 25 + 119 * ((k - 30) / 18) ** 2;
+      closed = k >= 2 && k < 13;
+      let lift = 1 - min(1, max(0, (k - 3) / 2), max(0, (13 - k) / 1.5));
+      for (let { arm, s } of barriers) arm.rotation.z = s * lift * 1.48;
+      signals.forEach((m, i) =>
+        m.emissive.set(closed && Math.floor(t * 2) % 2 === i ? 0xff1607 : 0),
+      );
+      for (let { body, wheels, s } of cars) {
+        let distance = (-55 + 10 * s - body.position.z) * -s;
+        let step = dt * 5.65;
+        if (lift < 1 || closed) {
+          if (distance >= 0) step = min(distance, step);
+        }
+        body.position.z -= s * step;
+        if (body.position.z * s < -71) body.position.z = s * 45;
+        for (let w of wheels) w.rotation.z -= step / 0.35;
+      }
+      if (audio) {
+        let dist = camera.position.distanceTo(train.position);
+        rumble.gain.setTargetAtTime(
+          k >= 16 && k < 30 ? 0 : min(0.68, 10 / (1 + dist)),
+          audio.currentTime,
+          0.22,
+        );
+        if (closed && t > nextBell) {
+          nextBell = t + 0.47;
+          let volume =
+            0.11 / (1 + camera.position.distanceTo(V(0, 2, -55)) * 0.12);
+          tone(864, 860, 0.5, volume);
+          tone(1732, 1730, 0.29, volume * 0.4);
+        }
+        if (t > nextBird && mode !== 2) {
+          nextBird = t + 2 + rand() * 5;
+          tone(1950, 3230, 0.19, 0.028);
+          tone(2760, 2080, 0.24, 0.019, 0.21);
+        }
+      }
+    }
+    let mode = 0,
+      quality = 1;
+    function lighting() {
+      skyColor.value.set([0x479eea, 0x976cae, 0x0c1238][mode]);
+      scene.fog.color.set([0xfff6f1, 0xffb27d, 0x393762][mode]);
+      hemi.intensity = [0.84, 0.59, 0.32][mode];
+      sun.intensity = [0.73, 0.62, 0.11][mode];
+      sun.color.set([0xffebce, 0xff9256, 0x898eff][mode]);
+      windows.emissive.set([0, 0x8a4825, 0xfaa354][mode]);
+      light.emissive.set([0x351204, 0xff8535, 0xffab51][mode]);
+      petals.emissive.set([0x411522, 0x622536, 0x702946][mode]);
+      $("time").textContent = ["☀ 下午", "◒ 黄昏", "☾ 夜樱"][mode];
+    }
+    $("time").onclick = () => {
+      mode = (mode + 1) % 3;
+      lighting();
+    };
+    function resize() {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(min(devicePixelRatio, [0.6, 1, 1.55][quality]));
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.shadowMap.enabled = sun.castShadow = quality > 0;
+      renderer.shadowMap.needsUpdate = true;
+      rainGeo.setDrawRange(
+        0,
+        Math.floor((fall.length / 3) * [0.26, 0.6, 1][quality]),
+      );
+      for (let m of crowns) {
+        m.geometry.setDrawRange(0, [2160, 3456, 4320][quality]);
+        m.castShadow = quality === 2;
+      }
+      $("quality").textContent = "画质 · " + ["低", "中", "高"][quality];
+    }
+    $("quality").onclick = () => {
+      quality = (quality + 1) % 3;
+      resize();
+    };
+    addEventListener("resize", resize);
+    lighting();
+    resize();
+    const keys = {},
+      places = [
+        ["商店街", -0.6, 23, 0.09],
+        ["百年樱", 0, 42, pi],
+        ["稻荷社", 32, 41, 0],
+        ["道口", -1.1, -41, -0.26],
+        ["车站", 9, -54.4, -1.84],
+        ["河堤", -30, 70, -pi / 2],
+      ];
+    let yaw,
+      pitch,
+      fly = false,
+      vy = 0,
+      grounded = true,
+      mx = 0,
+      mz = 0;
+    const pos = camera.position;
+    function floor(x, z) {
+      if (abs(z + 55) < 2.33 && x >= 5 && x < 42)
+        return min(1.08, 0.18 * (1 + Math.floor((x - 5) * 2)));
+      if (abs(x - 32) < 4.5 && z < 13.67 && z > 9)
+        return min(1.02, (1 + Math.floor((13.67 - z) / 0.54)) * 0.17);
+      return abs(x) > 3.5 && abs(x) < 8.5 && abs(z) < 44 ? 0.12 : 0;
+    }
+    function teleport(i) {
+      let [name, x, z, a] = places[i];
+      pos.set(x, 1.63 + floor(x, z), z);
+      yaw = a;
+      pitch = i === 1 ? 0.29 : i === 4 ? -0.045 : 0.075;
+      vy = 0;
+      fly = false;
+      grounded = true;
+      renderer.shadowMap.needsUpdate = true;
+    }
+    places.forEach(([name], i) => {
+      const btn = document.createElement("button");
+      btn.textContent = i + 1 + " " + name;
+      btn.onclick = () => {
+        teleport(i);
+        btn.blur();
+      };
+      $("places").append(btn);
+    });
+    teleport(0);
+    function jump() {
+      if (grounded) {
+        vy = 5.4;
+        grounded = false;
+      }
+    }
+    function toggleFly() {
+      fly = !fly;
+      vy = 0;
+    }
+    $("jump").onclick = jump;
+    $("fly").onclick = toggleFly;
+    addEventListener("keydown", (e) => {
+      keys[e.code] = true;
+      if (e.repeat) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        jump();
+      }
+      if (e.code === "KeyF") toggleFly();
+      if (e.code === "KeyH") $("hud").hidden = !$("hud").hidden;
+      if (e.code === "KeyM") mute();
+      if (/^Digit[1-6]$/.test(e.code)) teleport(Number(e.key) - 1);
+    });
+    addEventListener("keyup", (e) => (keys[e.code] = false));
+    addEventListener("blur", () => {
+      for (let key in keys) keys[key] = false;
+      mx = mz = 0;
+    });
+    function look(dx, dy) {
+      yaw -= dx * 0.003;
+      pitch = max(-1.5, min(1.5, pitch - dy * 0.003));
+    }
+    const touches = new Map();
+    canvas.onpointerdown = (e) => {
+      sound();
+      if (e.pointerType === "mouse") {
+        canvas.requestPointerLock?.();
+        return;
+      }
+      canvas.setPointerCapture(e.pointerId);
+      touches.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        left: e.clientX < innerWidth / 2,
+      });
+    };
+    document.onmousemove = (e) => {
+      if (
+        document.pointerLockElement === canvas ||
+        (e.buttons === 1 && e.target === canvas)
+      )
+        look(e.movementX, e.movementY);
+    };
+    canvas.onpointermove = (e) => {
+      let p = touches.get(e.pointerId);
+      if (!p) return;
+      if (p.left) {
+        mx = (e.clientX - p.x) / 52;
+        mz = (e.clientY - p.y) / 52;
+      } else {
+        look(e.clientX - p.x, e.clientY - p.y);
+        p.x = e.clientX;
+        p.y = e.clientY;
+      }
+    };
+    canvas.onpointercancel = canvas.onpointerup = (e) => {
+      if (touches.get(e.pointerId)?.left) mx = mz = 0;
+      touches.delete(e.pointerId);
+    };
+    function free(x, z) {
+      if (abs(x) > 70 || z > 75.6 || z < -72) return false;
+      if (fly) return true;
+      if (floor(x, z) > pos.y - 1.63 + 0.31) return false;
+      if (abs(z + 51) < 1.65 && abs(x - train.position.x) < 12.5) return false;
+      if (closed && abs(x) < 3.7 && abs(abs(z + 55) - 6.65) < 0.24)
+        return false;
+      for (let [a, b, w, d, h] of blocks)
+        if (abs(x - a) < w && abs(z - b) < d && pos.y < h + 1.55) return false;
+      return true;
+    }
+    function move(dt) {
+      let x = mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0),
+        z = mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+      let step =
+        ((keys.ShiftLeft || keys.ShiftRight ? 8 : 3.65) * dt) /
+        max(1, Math.hypot(x, z));
+      let nx = pos.x + (x * cos(yaw) + z * sin(yaw)) * step,
+        nz = pos.z + (z * cos(yaw) - x * sin(yaw)) * step;
+      if (free(nx, pos.z)) pos.x = nx;
+      if (free(pos.x, nz)) pos.z = nz;
+      let height = 1.63 + floor(pos.x, pos.z);
+      if (fly)
+        vy =
+          5 *
+          ((keys.Space ? 1 : 0) -
+            (keys.KeyC ? 1 : 0) -
+            max(-1, min(1, z)) * sin(pitch));
+      else vy -= 15 * dt;
+      pos.y = min(54, pos.y + vy * dt);
+      grounded = pos.y <= height;
+      if (grounded) {
+        pos.y = height;
+        vy = 0;
+      }
+      camera.rotation.set(pitch, yaw, 0, "YXZ");
+    }
+    let then = performance.now(),
+      last = then,
+      frames = 0,
+      shadowPos = V(999, 0, 0);
+    function animate(now) {
+      let dt = min(0.16, (now - then) / 1000);
+      then = now;
+      let t = (clock.value += dt);
+      transit(t, dt);
+      for (let i = 0; i < 8; i++) move(dt / 8);
+      crowd(t);
+      for (let p of spins) p.rotation.y = t * 2;
+      sky.position.copy(pos);
+      if (shadowPos.distanceTo(pos) > 9 || renderer.shadowMap.needsUpdate) {
+        shadowPos.copy(pos);
+        sun.target.position.copy(pos);
+        sun.position.copy(pos).add(V(35, 55, 24));
+        renderer.shadowMap.needsUpdate = true;
+      }
+      renderer.render(scene, camera);
+      frames++;
+      if (now - last > 700) {
+        $("status").textContent =
+          (fly
+            ? "飞行 · "
+            : closed
+              ? "道口关闭 · "
+              : t % 48 >= 16 && t % 48 < 30
+                ? "列车停靠 · "
+                : "桜ヶ丘 · ") +
+          Math.round((frames * 1000) / (now - last)) +
+          " FPS";
+        last = now;
+        frames = 0;
+      }
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</html>
