@@ -1522,8 +1522,8 @@ vec3 c=mix(horizon,skyColor,smoothstep(-.05,.65,d.y));gl_FragColor=vec4(mix(c,ho
           : k < 30
             ? 25
             : 25 + 119 * ((k - 30) / 18) ** 2;
-      closed = k >= 2 && k < 13;
-      let lift = 1 - min(1, max(0, (k - 3) / 2), max(0, (13 - k) / 1.5));
+      closed = k >= 1 && k < 14.5;
+      let lift = 1 - min(1, max(0, (k - 3) / 2), max(0, (14.5 - k) / 1.5));
       for (let { arm, s } of barriers) arm.rotation.z = s * lift * 1.48;
       signals.forEach((m, i) =>
         m.emissive.set(closed && Math.floor(t * 2) % 2 === i ? 0xff1607 : 0),
